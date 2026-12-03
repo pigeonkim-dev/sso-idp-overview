@@ -65,7 +65,7 @@ SAS 가 비워 둔 부분을 만들었습니다.
 | JWT 서명, JWKS 게시, OIDC 디스커버리 | Google, Kakao 로그인과 소셜 가입 흐름 |
 | refresh token rotation | refresh token 재사용 탐지 (토큰 패밀리 폐기) |
 | RP-Initiated Logout 엔드포인트 | 로그아웃 시 그 계정의 refresh token 폐기, 연결된 앱에 back-channel 로그아웃 발송 |
-| | 조용한 로그인(`prompt=none`)에서 로그인되어 있지 않으면 `login_required` 로 응답 |
+| | `prompt=none` 인증 요청에서 로그인되어 있지 않으면 `login_required` 로 응답 |
 | | 계정 연동 (기존 계정에 Google, Kakao 로그인을 붙이고 떼기, 알림 메일) |
 | | 비밀번호 재설정(메일 코드)과 변경 |
 | | 로그인 실패 제한, 요청 횟수 제한 |
@@ -73,9 +73,9 @@ SAS 가 비워 둔 부분을 만들었습니다.
 | | 개인정보 암호화(AES-GCM)와 blind index(HMAC) 검색 |
 | | 탈퇴, 가입 하루 뒤 데모 계정 정리 |
 
-board 쪽에서는 ID 토큰의 `sub` 로 회원을 찾는 부분, 처음 온 사용자의 닉네임 가입, 조용한 로그인, back-channel 로그아웃 받기를 만들었습니다.
+board 쪽에서는 ID 토큰의 `sub` 로 회원을 찾는 부분, 처음 온 사용자의 닉네임 가입, `prompt=none` 인증 요청, back-channel 로그아웃 받기를 만들었습니다.
 
-## 설계 결정 네 가지
+## 설계
 
 ### 1. Account 와 Credential 을 나눴다
 
@@ -125,7 +125,7 @@ scope 가 `openid` 하나라서 SAS 는 동의(consent) 화면을 띄우지 않�
 
 ## SSO 동작
 
-- **조용한 로그인:** board 메인에 처음 온 비로그인 방문자를 `prompt=none` 으로 IdP 에 한 번 보냅니다. IdP 에 이미 로그인되어 있으면 화면 없이 board 에도 로그인됩니다. 아니면 IdP 가 `login_required` 로 돌려보내고, board 는 메인을 그대로 보여 줍니다.
+- **`prompt=none` 인증 요청:** OpenID Connect Core 1.0 에서 IdP 가 로그인 화면과 동의 화면을 띄우지 않고, 사용자가 이미 로그인되어 있는지만 확인하는 요청입니다. board 는 메인에 처음 온 비로그인 방문자를 `prompt=none` 으로 IdP 에 한 번 보냅니다. IdP 에 이미 로그인되어 있으면 화면 없이 board 에도 로그인됩니다. 아니면 IdP 가 `login_required` 로 돌려보내고, board 는 메인을 그대로 보여 줍니다.
 - **back-channel 로그아웃:** IdP 에서 로그아웃하면 IdP 가 그 계정으로 로그인했던 앱마다 서명한 logout token 을 서버끼리 보냅니다. board 는 이를 받아 그 계정의 board 세션을 끊습니다.
 
 ## 시퀀스 다이어그램
