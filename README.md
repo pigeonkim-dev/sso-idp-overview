@@ -11,16 +11,15 @@ Spring Authorization Server 로 만든 IdP 에 게시판(board)을 OAuth2 클라
 
 해 볼 순서
 
-1. IdP 에서 이메일로 가입합니다.
-2. 메일로 온 인증 코드를 입력합니다.
-3. board 에서 "로그인"을 누릅니다. IdP 로 리다이렉트됩니다.
-4. 로그인하고 동의(consent) 화면에서 허용합니다.
-5. board 로 돌아옵니다. 처음이면 닉네임을 정합니다.
-6. 글을 씁니다.
+1. IdP 에서 이메일로 가입합니다. 메일로 온 인증 코드를 먼저 확인한 다음 비밀번호를 정합니다.
+2. board 에서 "로그인"을 누릅니다. IdP 로 리다이렉트됩니다.
+3. IdP 에서 로그인합니다(이메일과 비밀번호, 또는 Google, Kakao).
+4. board 로 돌아옵니다. 처음이면 닉네임을 정합니다.
+5. 글을 씁니다.
 
 데모 정책
 
-- 가입한 계정은 1시간 뒤 배치가 삭제합니다. 세션, 토큰, 개인정보도 같이 지웁니다.
+- 가입한 계정은 하루 뒤 자동으로 삭제합니다. 세션, 토큰, 개인정보도 같이 지웁니다.
 - 인증 코드는 실제 메일로 발송됩니다.
 - 개인정보 처리방침: https://idp.pigeonkim.dev/privacy
 
@@ -43,6 +42,7 @@ flowchart LR
     P --> IDP
     BD -- "Authorization Code + PKCE" --> IDP
     IDP -- "ID 토큰 (sub 만)" --> BD
+    IDP -- "back-channel 로그아웃" --> BD
     IDP -- "소셜 로그인" --> G
     IDP -- "소셜 로그인" --> K
     BD --> DB
@@ -50,26 +50,30 @@ flowchart LR
 ```
 
 - board 는 비밀번호를 받지 않습니다. 인증은 전부 IdP 에서 합니다.
-- IdP 가 board 에 넘기는 것은 `sub`(계정 식별자, UUID) 하나입니다.
+- IdP 가 board 에 넘기는 사람 정보는 `sub`(계정 식별자, UUID) 하나입니다.
 - board 와 IdP 는 데이터베이스를 따로 씁니다.
 
-## 프레임워크가 해 주는 것, 직접 만든 것
+## 프레임워크가 해 주는 것, 그 위에 만든 것
 
 OAuth2 와 OIDC 프로토콜은 Spring Authorization Server(SAS)에 맡겼습니다.
 SAS 가 비워 둔 부분을 만들었습니다.
 
-| SAS 가 해 주는 것 | 직접 만든 것 |
+| SAS 가 해 주는 것 | 그 위에 만든 것 |
 |---|---|
 | 인가 코드 발급, 토큰 교환 | Account / Credential 도메인 |
 | PKCE 검증 | 이메일 인증 (코드는 해시로 저장, 시도 횟수 제한, 커밋 후 발송) |
 | JWT 서명, JWKS 게시, OIDC 디스커버리 | Google, Kakao 로그인과 소셜 가입 흐름 |
 | refresh token rotation | refresh token 재사용 탐지 (토큰 패밀리 폐기) |
-| RP-Initiated Logout 엔드포인트 | 로그아웃 시 해당 토큰 패밀리 폐기 |
-| 동의 저장 | 동의 화면 |
+| RP-Initiated Logout 엔드포인트 | 로그아웃 시 그 계정의 refresh token 폐기, 연결된 앱에 back-channel 로그아웃 발송 |
+| | 조용한 로그인(`prompt=none`)에서 로그인되어 있지 않으면 `login_required` 로 응답 |
+| | 계정 연동 (기존 계정에 Google, Kakao 로그인을 붙이고 떼기, 알림 메일) |
+| | 비밀번호 재설정(메일 코드)과 변경 |
+| | 로그인 실패 제한, 요청 횟수 제한 |
+| | 보안 설정과 탈퇴 화면은 최근에 다시 로그인한 사람만 들어감 |
 | | 개인정보 암호화(AES-GCM)와 blind index(HMAC) 검색 |
-| | 탈퇴, 만료 계정 삭제 배치 |
+| | 탈퇴, 가입 하루 뒤 데모 계정 정리 |
 
-board 쪽에서는 ID 토큰의 `sub` 로 회원을 찾는 부분과, 처음 온 사용자의 닉네임 가입을 만들었습니다.
+board 쪽에서는 ID 토큰의 `sub` 로 회원을 찾는 부분, 처음 온 사용자의 닉네임 가입, 조용한 로그인, back-channel 로그아웃 받기를 만들었습니다.
 
 ## 설계 결정 네 가지
 
@@ -87,12 +91,13 @@ Account 는 사람이고 Credential 은 인증 수단입니다. 관계는 1:N �
 ### 2. 소셜 로그인이 준 이메일로 계정을 자동 연동하지 않는다
 
 Google 이나 Kakao 가 준 이메일이 기존 계정과 같아도 자동으로 합치지 않습니다.
-처음 보는 소셜 계정은 `provider` 와 `provider_uid` 로만 찾고, 없으면 신규 가입으로 처리합니다.
+처음 보는 소셜 계정은 `provider` 와 `provider_uid` 로 찾습니다.
 
 이메일이 같으면 같은 사람으로 보는 쪽이 사용자에게는 편합니다.
 그런데 공격자가 피해자의 이메일로 먼저 가입해 두면, 피해자가 소셜 로그인을 하는 순간 공격자 계정에 붙습니다(account pre-hijacking).
 
-계정 연동은 기존 계정과 새 인증 수단을 양쪽 다 증명한 뒤에만 연결하는 방식으로 설계했습니다. 구현은 아직 안 했습니다.
+그래서 기존 계정에 소셜 로그인을 붙이는 일은 그 계정으로 로그인한 사람만 할 수 있습니다.
+연결은 보안 설정 화면에서 최근에 다시 로그인한 상태로만 합니다. 연결하거나 끊으면 알림 메일이 갑니다.
 
 ### 3. refresh token 이 재사용되면 토큰 패밀리 전체를 폐기한다
 
@@ -114,7 +119,14 @@ board 가 받는 scope 는 `openid` 하나입니다. ID 토큰에는 이름도 �
 대신 클라이언트가 늘어날수록 개인정보가 여러 DB 로 퍼집니다. 개인정보는 IdP 한 곳에만 두기로 했습니다.
 board 에서 쓰는 닉네임은 board 가 직접 받습니다.
 
-처음에는 `name` 클레임을 넣었습니다. 운영에 올린 뒤 제거했고, 등록된 클라이언트의 scope 와 개인정보 처리방침도 같은 목적을 가지도록 변경하였습니다.
+처음에는 `name` 클레임을 넣었습니다. 운영에 올린 뒤 제거했고, 등록된 클라이언트의 scope 와 개인정보 처리방침도 같은 목적에 맞게 바꿨습니다.
+
+scope 가 `openid` 하나라서 SAS 는 동의(consent) 화면을 띄우지 않습니다.
+
+## SSO 동작
+
+- **조용한 로그인:** board 메인에 처음 온 비로그인 방문자를 `prompt=none` 으로 IdP 에 한 번 보냅니다. IdP 에 이미 로그인되어 있으면 화면 없이 board 에도 로그인됩니다. 아니면 IdP 가 `login_required` 로 돌려보내고, board 는 메인을 그대로 보여 줍니다.
+- **back-channel 로그아웃:** IdP 에서 로그아웃하면 IdP 가 그 계정으로 로그인했던 앱마다 서명한 logout token 을 서버끼리 보냅니다. board 는 이를 받아 그 계정의 board 세션을 끊습니다.
 
 ## 시퀀스 다이어그램
 
@@ -132,8 +144,6 @@ sequenceDiagram
     U->>IDP: 인가 요청
     IDP-->>U: 로그인 화면
     U->>IDP: 이메일과 비밀번호 (또는 Google, Kakao)
-    IDP-->>U: 동의 화면
-    U->>IDP: 허용
     IDP-->>U: 302 board 콜백 (code, state)
     U->>BD: code 전달
     BD->>IDP: POST /oauth2/token (code, code_verifier)
@@ -174,14 +184,13 @@ sequenceDiagram
 
 ## 기술 스택
 
-- Java 17, Spring Boot 4.1, Spring Security 7.1 (Authorization Server 포함)
-- PostgreSQL, Flyway, Thymeleaf, Gradle
+- Java 17, Spring Boot 4.1, Spring Security 7.1 (Authorization Server, OAuth2 Client 포함)
+- Spring Data JPA, Spring Session JDBC, Spring Mail, AOP
+- PostgreSQL, Flyway, Thymeleaf, Tailwind CSS 4, Gradle
 - GCP VM 1대, Caddy, systemd
 
 ## 아직 없는 것
 
-- 계정 연동: 가입 인증된 계정에 추가 로그인 수단을 추가할 수 있는 기능
-- 비밀번호 재설정, 변경
 - 관리자 화면
 
 ## 소스
